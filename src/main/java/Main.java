@@ -294,8 +294,68 @@ public class Main {
         }
     }
 
-    // ---------- Pipelines (sequential buffering; supports builtins mixed with external commands) ----------
+    // ---------- Pipelines ----------
     static void runPipeline(List<Stage> stages, boolean background, String displayLine) throws Exception {
+        boolean allExternal = stages.stream().noneMatch(s -> BUILTINS.contains(s.cmdTokens.get(0)));
+
+        if (allExternal) {
+            runPipelineTruePipe(stages, background, displayLine);
+        } else {
+            runPipelineBuffered(stages, background, displayLine);
+        }
+    }
+
+    // True OS-level pipe via ProcessBuilder.startPipeline — real streaming, no buffering by us.
+    // This is required for commands like `tail -f` that never close stdout on their own.
+    static void runPipelineTruePipe(List<Stage> stages, boolean background, String displayLine) throws Exception {
+        List<ProcessBuilder> pbs = new ArrayList<>();
+
+        for (int idx = 0; idx < stages.size(); idx++) {
+            boolean isLast = idx == stages.size() - 1;
+            Stage s = stages.get(idx);
+            List<String> full = new ArrayList<>(s.cmdTokens);
+
+            ProcessBuilder pb = new ProcessBuilder(full);
+            pb.directory(new File(cwd));
+
+            if (idx == 0) {
+                pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            }
+            // intermediate stdin is wired automatically by startPipeline; don't touch it here.
+
+            if (isLast) {
+                pb.redirectOutput(s.outFile != null
+                        ? (s.outAppend ? ProcessBuilder.Redirect.appendTo(s.outFile) : ProcessBuilder.Redirect.to(s.outFile))
+                        : ProcessBuilder.Redirect.INHERIT);
+            }
+            // intermediate stdout is wired automatically by startPipeline; don't touch it here.
+
+            pb.redirectError(s.errFile != null
+                    ? (s.errAppend ? ProcessBuilder.Redirect.appendTo(s.errFile) : ProcessBuilder.Redirect.to(s.errFile))
+                    : ProcessBuilder.Redirect.INHERIT);
+
+            pbs.add(pb);
+        }
+
+        List<Process> procs = ProcessBuilder.startPipeline(pbs);
+        Process last = procs.get(procs.size() - 1);
+
+        if (background) {
+            int id = nextJobId();
+            Job job = new Job();
+            job.id = id;
+            job.process = last;
+            job.cmdLine = displayLine.endsWith("&") ? displayLine.substring(0, displayLine.length() - 1).trim() : displayLine;
+            jobs.add(job);
+            System.out.println("[" + id + "] " + last.pid());
+        } else {
+            for (Process p : procs) p.waitFor();
+        }
+    }
+
+    // Sequential buffering fallback — used only when a builtin is mixed into the pipeline,
+    // since none of our builtins stream output, buffering them is safe and much simpler.
+    static void runPipelineBuffered(List<Stage> stages, boolean background, String displayLine) throws Exception {
         byte[] inputForNext = null;
         Process lastProcess = null;
 
