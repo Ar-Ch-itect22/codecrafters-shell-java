@@ -22,13 +22,10 @@ public class Main {
         String cmdLine; // base command text, WITHOUT trailing "&"
     }
 
-    // Pads a status word ("Running", "Done") to a fixed column width so the
-    // command text always starts at the same column, matching CodeCrafters' format.
+    // CodeCrafters' format uses a fixed 17-space gap after the status word
+    // (NOT a fixed total column width — "Running" and "Done" both get exactly 17 spaces after them).
     static String padStatus(String status) {
-        int targetWidth = 24; // "Running" (7 chars) + 17 spaces, as required by the stage spec
-        StringBuilder sb = new StringBuilder(status);
-        while (sb.length() < targetWidth) sb.append(' ');
-        return sb.toString();
+        return status + "                 "; // 17 spaces
     }
 
     static class Stage {
@@ -140,7 +137,13 @@ public class Main {
         List<Job> toRemove = new ArrayList<>();
         for (Job j : byIdAsc) {
             String marker = (j == current) ? "+" : (j == previous) ? "-" : " ";
-            if (!j.process.isAlive()) {
+            boolean exited;
+            try {
+                exited = j.process.waitFor(15, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                exited = !j.process.isAlive();
+            }
+            if (exited) {
                 out.println("[" + j.id + "]" + marker + "  " + padStatus("Done") + j.cmdLine);
                 toRemove.add(j);
             } else if (includeRunning) {
