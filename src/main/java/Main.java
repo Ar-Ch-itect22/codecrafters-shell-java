@@ -16,11 +16,22 @@ public class Main {
     static String cwd = System.getProperty("user.dir");
     static final Set<String> BUILTINS = Set.of("exit", "echo", "type", "pwd", "cd", "jobs");
     static List<Job> jobs = new ArrayList<>();
+    static long startSeqCounter = 0;
 
     static class Job {
         int id;
         Process process;
-        String cmdLine;
+        String cmdLine; // base command text, WITHOUT trailing "&"
+        long startSeq;  // chronological start order, used for +/- markers (never recycled)
+    }
+
+    // Pads a status word ("Running", "Done") to a fixed column width so the
+    // command text always starts at the same column, matching CodeCrafters' format.
+    static String padStatus(String status) {
+        int targetWidth = 24; // "Running" (7 chars) + 17 spaces, as required by the stage spec
+        StringBuilder sb = new StringBuilder(status);
+        while (sb.length() < targetWidth) sb.append(' ');
+        return sb.toString();
     }
 
     static class Stage {
@@ -124,7 +135,7 @@ public class Main {
         while (it.hasNext()) {
             Job j = it.next();
             if (!j.process.isAlive()) {
-                System.out.println("[" + j.id + "]+  Done                    " + j.cmdLine);
+                System.out.println("[" + j.id + "]+  " + padStatus("Done") + j.cmdLine);
                 it.remove();
             }
         }
@@ -256,6 +267,7 @@ public class Main {
                 Job job = new Job();
                 job.id = id;
                 job.process = p;
+                job.startSeq = ++startSeqCounter;
                 job.cmdLine = displayLine.endsWith("&") ? displayLine.substring(0, displayLine.length() - 1).trim() : displayLine;
                 jobs.add(job);
                 System.out.println("[" + id + "] " + p.pid());
@@ -351,6 +363,7 @@ public class Main {
             Job job = new Job();
             job.id = id;
             job.process = lastProcess;
+            job.startSeq = ++startSeqCounter;
             job.cmdLine = displayLine.endsWith("&") ? displayLine.substring(0, displayLine.length() - 1).trim() : displayLine;
             jobs.add(job);
             System.out.println("[" + id + "] " + lastProcess.pid());
@@ -397,8 +410,19 @@ public class Main {
                 return;
             }
             case "jobs": {
-                for (Job j : jobs) {
-                    out.println("[" + j.id + "]+  Running                 " + j.cmdLine);
+                List<Job> byRecency = new ArrayList<>(jobs);
+                byRecency.sort((a, b) -> Long.compare(b.startSeq, a.startSeq)); // most recent first
+                Job current = byRecency.size() >= 1 ? byRecency.get(0) : null;
+                Job previous = byRecency.size() >= 2 ? byRecency.get(1) : null;
+
+                List<Job> byId = new ArrayList<>(jobs);
+                byId.sort((a, b) -> Integer.compare(a.id, b.id));
+
+                for (Job j : byId) {
+                    String marker = " ";
+                    if (j == current) marker = "+";
+                    else if (j == previous) marker = "-";
+                    out.println("[" + j.id + "]" + marker + "  " + padStatus("Running") + j.cmdLine + " &");
                 }
                 return;
             }
